@@ -2,6 +2,20 @@
 // Add the environment variables in Vercel Project Settings > Environment Variables:
 // BREVO_API_KEY, BOOKING_TO_EMAIL, FROM_EMAIL, FROM_NAME
 
+// Keep this list in the same order as the QUESTIONS array in index.html
+const QUESTIONS = [
+  "Do you often feel on edge, easily startled or constantly feel like something bad might happen?",
+  "Do you find yourself worrying a lot, overthinking or feeling like your mind just won't switch off?",
+  "Do you have trouble sleeping, or do you wake up feeling anxious, exhausted or fearful?",
+  "Do you often feel sad, numb, angry or emotionally 'shut down'?",
+  "Do you avoid certain places, people or situations because they trigger uncomfortable memories or feelings?",
+  "Do you feel disconnected from others, or like you're just going through the motions?",
+  "Do you struggle with trust, feel unsafe or have a hard time feeling \"okay\" in your own skin?",
+  "Do you have physical symptoms like headaches, stomach issues, muscle tension or unexplained pain?",
+  "Do you find it hard to concentrate, make decisions or remember things?",
+  "Do you sometimes feel like you're not really living, but just surviving?"
+];
+
 module.exports = async (req, res) => {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -13,7 +27,7 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: "Email service is not configured. Please contact the site administrator." });
   }
 
-  const { name, email, phone, notes, date, time, businessName, appointmentLabel } = req.body || {};
+  const { name, email, phone, notes, date, time, answers, businessName, appointmentLabel } = req.body || {};
   if (![name, email, phone, date, time].every(v => typeof v === "string" && v.trim())) {
     return res.status(400).json({ error: "Please complete all required booking details." });
   }
@@ -22,6 +36,9 @@ module.exports = async (req, res) => {
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: "Please provide a valid email address." });
+  }
+  if (!Array.isArray(answers) || answers.length !== QUESTIONS.length || !answers.every(a => a === "Yes" || a === "No")) {
+    return res.status(400).json({ error: "Please answer all of the questions." });
   }
 
   const safe = value => String(value || "").replace(/[&<>"']/g, c => ({
@@ -34,6 +51,7 @@ module.exports = async (req, res) => {
   const timeLabel = `${hh % 12 || 12}:${String(mm).padStart(2,"0")} ${hh >= 12 ? "PM" : "AM"}`;
   const brand = safe(businessName || "Appointment Team");
   const appointment = safe(appointmentLabel || "Appointment");
+  const yesCount = answers.filter(a => a === "Yes").length;
   const details = [
     ["Client name", name], ["Email address", email], ["Phone number", phone],
     ["Date", dateLabel], ["Time", `${timeLabel} (SAST)`]
@@ -45,6 +63,19 @@ module.exports = async (req, res) => {
       <td style="padding:13px 15px;border-bottom:1px solid #e9edf2;color:#7b8798;font-size:13px;width:38%;">${safe(label)}</td>
       <td style="padding:13px 15px;border-bottom:1px solid #e9edf2;color:#1b2b40;font-size:13px;font-weight:600;">${safe(value)}</td>
     </tr>`).join("");
+
+  const questionRows = QUESTIONS.map((q, i) => {
+    const yes = answers[i] === "Yes";
+    return `
+    <tr>
+      <td style="padding:11px 15px;border-bottom:1px solid #e9edf2;color:#44546a;font-size:12px;line-height:1.5;">${i + 1}. ${safe(q)}</td>
+      <td style="padding:11px 15px;border-bottom:1px solid #e9edf2;width:60px;text-align:center;font-size:12px;font-weight:700;color:${yes ? "#a17b3e" : "#8792a2"};">${yes ? "Yes" : "No"}</td>
+    </tr>`;
+  }).join("");
+
+  const flag = yesCount >= 6
+    ? `<div style="margin-top:12px;padding:12px 15px;border-radius:10px;background:#fbf3e1;border-left:3px solid #c8a15c;color:#6b5320;font-size:12px;line-height:1.6;"><strong>${yesCount} of ${QUESTIONS.length} answered “Yes”.</strong> This is 6 or more, so the client may benefit from support.</div>`
+    : "";
 
   const htmlContent = `
   <!doctype html><html><body style="margin:0;padding:30px 12px;background:#f1f3f7;font-family:Arial,Helvetica,sans-serif;color:#17263b;">
@@ -60,6 +91,13 @@ module.exports = async (req, res) => {
         <div style="border:1px solid #e7ebf0;border-radius:12px;overflow:hidden;">
           <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;">${rows}</table>
         </div>
+
+        <div style="margin-top:28px;color:#a17b3e;text-transform:uppercase;letter-spacing:2px;font-size:10px;font-weight:bold;">Questionnaire · ${yesCount} of ${QUESTIONS.length} “Yes”</div>
+        <div style="margin-top:10px;border:1px solid #e7ebf0;border-radius:12px;overflow:hidden;">
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;">${questionRows}</table>
+        </div>
+        ${flag}
+
         <div style="margin-top:25px;padding:15px 17px;border-radius:10px;background:#f7f4ed;border-left:3px solid #c8a15c;color:#68768a;font-size:11px;line-height:1.6;">This is an automatically generated booking notification. The appointment remains a request until you confirm it with the client.</div>
       </div>
       <div style="padding:17px 38px;background:#f8f9fb;border-top:1px solid #edf0f4;color:#98a2b0;font-size:10px;letter-spacing:.5px;">${brand} · APPOINTMENT PORTAL</div>
