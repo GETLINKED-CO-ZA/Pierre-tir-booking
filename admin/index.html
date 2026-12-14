@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Manage availability</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#172235;font:15px/1.5 Inter,"Segoe UI",Arial,sans-serif}
+main{max-width:700px;margin:auto;padding:24px 16px 110px}h1,h2{font-family:Georgia,serif;font-weight:400}h2{margin:30px 0 4px}p{margin:0 0 12px;color:#5d6a80}
+.box,details{background:#fff;border:1px solid #e1e5eb;border-radius:12px;padding:14px;margin-bottom:8px}
+summary{cursor:pointer;font-weight:700}summary span{font-weight:400;color:#738096;margin-left:8px}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:6px;margin:12px 0}
+button,input{font:inherit;border:1px solid #cfd6e0;border-radius:8px;padding:9px 12px;background:#fff;color:inherit}
+button{cursor:pointer}button[aria-pressed=true]{background:#172943;border-color:#172943;color:#fff}
+.gold{background:#e3c47e;border-color:#c49b55;font-weight:700}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#101a2b;color:#fff;padding:14px 16px calc(14px + env(safe-area-inset-bottom));display:flex;gap:14px;justify-content:center;align-items:center}
+.error{color:#a33b3b;min-height:22px}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Manage availability</h1>
+  <form id="login" class="box">
+    <p>Enter the owner password.</p>
+    <div class="row"><input type="password" id="password" autocomplete="current-password" required><button class="gold">Sign in</button></div>
+    <div class="error" id="loginError" role="alert"></div>
+  </form>
+  <div id="editor" hidden>
+    <h2>Your normal week</h2>
+    <p>Tap a day, then tap the times you want to offer. Dark means available. A day with no times is closed.</p>
+    <div id="week"></div>
+    <h2>Special dates</h2>
+    <p>For holidays, leave, or a day with different hours.</p>
+    <div class="box row"><input type="date" id="date" aria-label="Date"><button type="button" id="closeDate">Close this day</button><button type="button" id="customDate">Choose different times</button></div>
+    <div id="special"></div>
+    <h2>How far ahead can people book?</h2>
+    <div class="box row"><input type="number" id="ahead" min="1" max="730" style="width:100px" aria-label="Days ahead"> days</div>
+  </div>
+</main>
+<div class="bar" id="bar" hidden><span id="status" role="status">No changes yet</span><button class="gold" id="save">Save changes</button></div>
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const SLOTS = Array.from({length:31},(_,i)=>`${String(6+Math.floor(i/2)).padStart(2,"0")}:${i%2?"30":"00"}`); // 06:00 to 21:00
+let password = "", data, dirty = false, open = new Set();
+
+const el = (tag, text, props={}) => Object.assign(document.createElement(tag), {textContent:text, ...props});
+const changed = () => { dirty = true; $("status").textContent = "You have unsaved changes"; render(); };
+
+async function call(settings){
+  const res = await fetch("/api/availability",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password,settings})});
+  const body = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(body.error || "Something went wrong. Please try again.");
+  return body;
+}
+
+function card(id, title, times, buttons){
+  const box = el("details","",{open:open.has(id)});
+  box.ontoggle = () => box.open ? open.add(id) : open.delete(id);
+  const head = el("summary",title);
+  head.append(el("span", times.length ? `${times.length} time${times.length>1?"s":""}, ${times[0]} to ${times.at(-1)}` : "Closed"));
+  const chips = el("div","",{className:"chips"});
+  [...new Set([...SLOTS,...times])].sort().forEach(t=>{
+    const b = el("button",t,{type:"button"});
+    b.setAttribute("aria-pressed", times.includes(t));
+    b.onclick = () => { times.includes(t) ? times.splice(times.indexOf(t),1) : times.push(t); times.sort(); changed(); };
+    chips.append(b);
+  });
+  const row = el("div","",{className:"row"});
+  buttons.forEach(([label,action])=>row.append(el("button",label,{type:"button",onclick:()=>{action();changed()}})));
+  box.append(head,chips,row);
+  return box;
+}
+
+function render(){
+  $("week").replaceChildren(...[1,2,3,4,5,6,0].map(d=>card("d"+d, NAMES[d], data.weekly[d], [
+    ["Close this day", ()=>data.weekly[d]=[]],
+    ["Copy these times to Monday–Friday", ()=>[1,2,3,4,5].forEach(i=>data.weekly[i]=[...data.weekly[d]])]
+  ])));
+  $("special").replaceChildren(...Object.keys(data.dates).sort().map(k=>card(k,
+    new Date(k+"T12:00:00").toLocaleDateString("en-ZA",{weekday:"short",day:"numeric",month:"long",year:"numeric"}),
+    data.dates[k], [["Remove this special date", ()=>delete data.dates[k]]])));
+}
+
+function addDate(custom){
+  const k = $("date").value;
+  if(!k){ $("date").focus(); return; }
+  data.dates[k] = custom ? [...data.weekly[new Date(k+"T12:00:00").getDay()]] : [];
+  if(custom) open.add(k);
+  changed();
+}
+$("closeDate").onclick = () => addDate(false);
+$("customDate").onclick = () => addDate(true);
+$("ahead").onchange = e => { data.maxAdvanceDays = Number(e.target.value); changed(); };
+
+function show(settings){ data = settings; $("ahead").value = data.maxAdvanceDays; render(); }
+
+$("login").onsubmit = async e => {
+  e.preventDefault(); password = $("password").value; $("loginError").textContent = "";
+  try{
+    show(await call());
+    $("date").min = new Date().toLocaleDateString("en-CA");
+    $("login").hidden = true; $("editor").hidden = false; $("bar").hidden = false;
+  }catch(err){ $("loginError").textContent = err.message; }
+};
+$("save").onclick = async () => {
+  $("save").disabled = true; $("status").textContent = "Saving…";
+  try{ show(await call(data)); dirty = false; $("status").textContent = "Saved. Visitors can see it now."; }
+  catch(err){ $("status").textContent = "Not saved: " + err.message; }
+  $("save").disabled = false;
+};
+window.onbeforeunload = e => { if(dirty) e.preventDefault(); };
+</script>
+</body>
+</html>
