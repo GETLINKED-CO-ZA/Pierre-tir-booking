@@ -127,13 +127,8 @@ label{display:block;font-size:11px;font-weight:700;color:#344258;margin:0 0 8px;
 /* EDIT THESE SETTINGS TO MATCH YOUR BUSINESS */
 const BOOKING_SETTINGS = {
   businessName: "Appointment Team",
-  appointmentLabel: "Appointment",
-  // 24-hour times. Change these to your actual appointment slots.
-  times: ["09:00","09:30","10:00","10:30","11:00","11:30","12:00","12:30","13:00","13:30","14:00","14:30","15:00","15:30","16:00"],
-  // Set to [0,6] to disable Sundays and Saturdays. [] allows every day.
-  disabledWeekdays: [],
-  // Set a number to limit advance bookings, e.g. 60. null means no limit.
-  maxAdvanceDays: 90
+  appointmentLabel: "Appointment"
+  // Days and times are now managed by the owner at /admin
 };
 
 // Keep this order the same as the QUESTIONS list in api/book.js
@@ -171,13 +166,34 @@ $("contactForm").addEventListener("submit",e=>{
   e.preventDefault();
   if(!$("contactForm").reportValidity())return;
   state.name=$("name").value.trim();state.email=$("email").value.trim();state.phone=$("phone").value.trim();state.notes=$("notes").value.trim();
-  showPage(2);renderCalendar();
+  showPage(2);loadAvailability();
 });
 $("back1").onclick=()=>showPage(1);
 $("backQ").onclick=()=>showPage(2);
 $("back2").onclick=()=>showPage(3);
 $("prevMonth").onclick=()=>{viewMonth.setMonth(viewMonth.getMonth()-1);renderCalendar()};
 $("nextMonth").onclick=()=>{viewMonth.setMonth(viewMonth.getMonth()+1);renderCalendar()};
+
+// Availability saved by the owner (times are South African time)
+let availability=null, loadFailed=false;
+function slotsFor(key){
+  if(!availability||!key)return [];
+  const iso=new Date(Date.now()+2*3600000).toISOString();const now=iso.slice(0,10);
+  const last=new Date(Date.parse(now+"T12:00:00Z")+availability.maxAdvanceDays*86400000).toISOString().slice(0,10);
+  if(key<now||key>last)return [];
+  const times=availability.dates[key]||availability.weekly[new Date(key+"T12:00:00").getDay()];
+  return key===now?times.filter(t=>t>iso.slice(11,16)):times;
+}
+async function loadAvailability(){
+  availability=null;loadFailed=false;renderCalendar();renderTimes();
+  try{
+    const res=await fetch("/api/availability",{cache:"no-store"});
+    if(!res.ok)throw new Error();
+    availability=await res.json();
+  }catch(e){loadFailed=true}
+  if(availability&&!slotsFor(state.date).includes(state.time))state.time=null;
+  renderCalendar();renderTimes();
+}
 
 function renderCalendar(){
   $("monthLabel").textContent=viewMonth.toLocaleDateString("en-ZA",{month:"long",year:"numeric"});
@@ -189,8 +205,7 @@ function renderCalendar(){
   for(let day=1;day<=count;day++){
     const d=new Date(viewMonth.getFullYear(),viewMonth.getMonth(),day);const key=dateKey(d);
     const b=document.createElement("button");b.type="button";b.className="day";b.textContent=day;
-    const tooEarly=d<today;const tooLate=BOOKING_SETTINGS.maxAdvanceDays!==null && d>new Date(today.getTime()+BOOKING_SETTINGS.maxAdvanceDays*86400000);
-    b.disabled=tooEarly||tooLate||BOOKING_SETTINGS.disabledWeekdays.includes(d.getDay());
+    b.disabled=!slotsFor(key).length;
     if(key===dateKey(today))b.classList.add("today");if(state.date===key)b.classList.add("selected");
     b.onclick=()=>{state.date=key;state.time=null;renderCalendar();renderTimes()};
     holder.append(b);
@@ -200,12 +215,13 @@ function renderCalendar(){
 function renderTimes(){
   const list=$("timeList");list.innerHTML="";
   $("timeTitle").textContent=state.date?prettyDate(state.date):"Available times";
+  if(!availability){list.innerHTML=`<div class="hint">${loadFailed?"We couldn't load the available times. Please refresh the page.":"Loading available times…"}</div>`;return}
   if(!state.date){list.innerHTML='<div class="hint">Choose a date to view available times.</div>';return}
-  BOOKING_SETTINGS.times.forEach(t=>{
+  slotsFor(state.date).forEach(t=>{
     const b=document.createElement("button");b.type="button";b.className="time"+(state.time===t?" selected":"");b.textContent=prettyTime(t);
     b.onclick=()=>{state.time=t;renderTimes()};list.append(b);
   });
-  if(!BOOKING_SETTINGS.times.length)list.innerHTML='<div class="hint">No time slots have been configured yet.</div>';
+  if(!slotsFor(state.date).length)list.innerHTML='<div class="hint">No times are available on this date.</div>';
 }
 $("toConfirm").onclick=()=>{
   if(!state.date||!state.time){$("dateError").textContent="Please select both a date and a time.";return}
@@ -246,6 +262,7 @@ $("submitBooking").onclick=async()=>{
   try{
     const res=await fetch("/api/book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...state,businessName:BOOKING_SETTINGS.businessName,appointmentLabel:BOOKING_SETTINGS.appointmentLabel})});
     const data=await res.json().catch(()=>({}));
+    if(res.status===409){state.time=null;showPage(2);loadAvailability();$("dateError").textContent=data.error;return}
     if(!res.ok)throw new Error(data.error||"We couldn't send your request. Please try again.");
     $("thanksName").textContent=state.name.split(" ")[0];renderSummary("finalSummary");showPage(5);
   }catch(e){err.textContent=e.message||"Something went wrong. Please try again."}
