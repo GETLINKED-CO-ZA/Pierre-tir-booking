@@ -2,6 +2,8 @@
 // Add the environment variables in Vercel Project Settings > Environment Variables:
 // BREVO_API_KEY, BOOKING_TO_EMAIL, FROM_EMAIL, FROM_NAME
 
+const store = require("../lib/availability");
+
 // Keep this list in the same order as the QUESTIONS array in index.html
 const QUESTIONS = [
   "Do you often feel on edge, easily startled or constantly feel like something bad might happen?",
@@ -39,6 +41,15 @@ module.exports = async (req, res) => {
   }
   if (!Array.isArray(answers) || answers.length !== QUESTIONS.length || !answers.every(a => a === "Yes" || a === "No")) {
     return res.status(400).json({ error: "Please answer all of the questions." });
+  }
+
+  try {
+    if (!store.slotsFor(await store.load(), date).includes(time)) {
+      return res.status(409).json({ error: "That time is no longer available. Please choose another." });
+    }
+  } catch (error) {
+    console.error("Availability error:", error);
+    return res.status(503).json({ error: "We couldn't check that time. Please try again shortly." });
   }
 
   const safe = value => String(value || "").replace(/[&<>"']/g, c => ({
