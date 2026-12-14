@@ -25,7 +25,7 @@ Open `index.html` and edit the `BOOKING_SETTINGS` object near the bottom:
 
 ## Owner admin page (`/admin`)
 Days and times are edited at `https://your-site/admin`. One-time setup in Vercel:
-1. Storage (or Marketplace) → add **Upstash Redis** (free plan) and connect it to this project.
+1. Storage → create a **Blob** store with **Private** access and connect it to this project.
 2. Settings → Environment Variables → add `ADMIN_PASSWORD` (long and unique).
 3. Redeploy.
 
